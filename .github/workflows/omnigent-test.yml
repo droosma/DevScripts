@@ -1,0 +1,76 @@
+name: Omnigent test (fork only)
+
+# Not part of the PR. Runs the community-scripts/ci harness (Incus) for
+# ct/omnigent.sh on amd64 and arm64, with and without the local runner, keeps
+# the guest, and runs .github/omnigent-test/deep-check.sh against it.
+
+on:
+  push:
+    branches: [test/omnigent]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: ["yes", "no"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: devscripts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: community-scripts/ci
+          path: ci
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Set up Incus
+        timeout-minutes: 20
+        run: cd ci && sudo bash scripts/arm-runner-setup.sh
+
+      - name: Keep the guest for the deep check
+        run: sed -i 's/^guest_destroy() {/guest_destroy() { return 0;/' ci/scripts/pve-run-script.sh && grep -n '^guest_destroy' ci/scripts/pve-run-script.sh
+
+      - name: Build, update and check (harness)
+        env:
+          PLATFORM: incus
+          VAR_ARM64: ${{ matrix.os == 'ubuntu-24.04-arm' && 'yes' || '' }}
+          PR_REPO: ${{ github.repository }}
+          PR_SHA: ${{ github.sha }}
+          SCRIPT: ct/omnigent.sh
+          UPSTREAM: ${{ github.repository }}
+          CTID_BASE: "9000"
+          GH_API_TOKEN: ${{ github.token }}
+          OUT_DIR: ${{ runner.temp }}/result
+          BUILD_TIMEOUT: 90m
+          TEST_ENV: var_omnigent_runner=${{ matrix.runner }}
+        run: cd ci && sudo --preserve-env=PLATFORM,VAR_ARM64,PR_REPO,PR_SHA,SCRIPT,UPSTREAM,CTID_BASE,GH_API_TOKEN,OUT_DIR,BUILD_TIMEOUT,TEST_ENV,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT bash scripts/pve-run-script.sh
+
+      - name: Harness result
+        if: always()
+        run: sudo cat "${{ runner.temp }}/result/result.json" || true
+
+      - name: Deep check
+        if: always()
+        run: sudo bash devscripts/.github/omnigent-test/deep-check.sh ${{ matrix.runner }} 2>&1 | tee "${{ runner.temp }}/deep-check.log"; exit "${PIPESTATUS[0]}"
+
+      - if: always()
+        run: sudo chmod -R a+rX "${{ runner.temp }}/result" || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.os }}-runner-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/result
+            ${{ runner.temp }}/deep-check.log
+          if-no-files-found: ignore
+          retention-days: 14
