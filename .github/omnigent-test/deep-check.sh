@@ -32,8 +32,8 @@ all() {
     check "claude installed" "claude --version"
     check "codex installed" "codex --version"
     check "bwrap works" "bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net true"
-    info "claude -p as root (no credentials)" "cd /tmp && timeout 60 claude -p hi --dangerously-skip-permissions; echo exit=\$?"
-    info "claude -p as root, IS_SANDBOX=1" "cd /tmp && IS_SANDBOX=1 timeout 60 claude -p hi --dangerously-skip-permissions; echo exit=\$?"
+    check "host unit sets IS_SANDBOX=1" "systemctl show -p Environment --value omnigent-host | grep -qw IS_SANDBOX=1"
+    check "claude bypass passes root gate (host env)" "cd /tmp && out=\$(env \$(systemctl show -p Environment --value omnigent-host) timeout 60 claude -p hi --dangerously-skip-permissions 2>&1); echo \"\$out\"; ! grep -q 'root/sudo' <<<\"\$out\""
     info "codex exec as root (no credentials)" "cd /tmp && timeout 60 codex exec --skip-git-repo-check hi </dev/null; echo exit=\$?"
     info "host log" "journalctl -u omnigent-host --no-pager -n 60"
   else
